@@ -2,7 +2,7 @@ from datetime import datetime
 from bson import ObjectId
 from fastapi import HTTPException
 import config.database as db_config
-from config.database import ensure_atlas_connected, orders_collection, products_collection
+from config.database import ensure_atlas_connected, orders_collection, products_collection, users_collection
 from models.order_model import OrderCreate
 
 
@@ -91,16 +91,27 @@ def create_order(order_data: OrderCreate) -> dict:
     }
 
     result = orders_collection.insert_one(order_doc)
+
+    # ล้างตะกร้าสินค้าของบัญชีผู้ใช้นี้บน MongoDB ทันทีที่สร้างคำสั่งซื้อสำเร็จ
+    if order_data.username and order_data.username.strip() and order_data.username.strip() != "guest":
+        users_collection.update_one(
+            {"username": order_data.username.strip()},
+            {"$set": {"cart": []}}
+        )
+
     created_order = orders_collection.find_one({"_id": result.inserted_id})
     return serialize_order(created_order)
 
 
 def get_orders(username: str | None = None) -> list[dict]:
+    import re
+
     require_persistent_database()
 
     query = {}
     if username and username.strip():
-        query["username"] = username.strip()
+        clean_u = username.strip()
+        query["username"] = {"$regex": f"^{re.escape(clean_u)}$", "$options": "i"}
 
     cursor = orders_collection.find(query)
     orders = [serialize_order(doc) for doc in cursor]
@@ -114,12 +125,42 @@ def update_order_status(order_id: str, new_status: str) -> dict:
     if not ObjectId.is_valid(order_id):
         raise HTTPException(status_code=400, detail="รหัสคำสั่งซื้อไม่ถูกต้อง")
 
-    res = orders_collection.update_one(
-        {"_id": ObjectId(order_id)},
-        {"$set": {"status": new_status.strip()}}
-    )
-    if res.matched_count == 0:
+    existing = orders_collection.find_one({"_id": ObjectId(order_id)})
+    if not existing:
         raise HTTPException(status_code=404, detail="ไม่พบคำสั่งซื้อ")
+
+    clean_status = new_status.strip()
+    old_status = existing.get("status", "")
+    was_cancelled = "ยกเลิก" in old_status
+    will_cancel = "ยกเลิก" in clean_status
+
+    # คืนสต็อกสินค้าอัตโนมัติหากยกเลิกคำสั่งซื้อ หรือตัดสต็อกกลับหากเปลี่ยนจากยกเลิกเป็นสถานะปกติ
+    if not was_cancelled and will_cancel:
+        for item in existing.get("items", []):
+            pid = item.get("product_id", "")
+            qty = int(item.get("quantity", 0))
+            if ObjectId.is_valid(pid) and qty > 0:
+                prod = products_collection.find_one({"_id": ObjectId(pid)})
+                if prod:
+                    new_sold = max(0, int(prod.get("sold", 0)) - qty)
+                    products_collection.update_one(
+                        {"_id": ObjectId(pid)},
+                        {"$inc": {"stock": qty}, "$set": {"sold": new_sold}}
+                    )
+    elif was_cancelled and not will_cancel:
+        for item in existing.get("items", []):
+            pid = item.get("product_id", "")
+            qty = int(item.get("quantity", 0))
+            if ObjectId.is_valid(pid) and qty > 0:
+                products_collection.update_one(
+                    {"_id": ObjectId(pid)},
+                    {"$inc": {"stock": -qty, "sold": qty}}
+                )
+
+    orders_collection.update_one(
+        {"_id": ObjectId(order_id)},
+        {"$set": {"status": clean_status}}
+    )
 
     updated = orders_collection.find_one({"_id": ObjectId(order_id)})
     return serialize_order(updated)

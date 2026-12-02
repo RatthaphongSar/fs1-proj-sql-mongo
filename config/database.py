@@ -573,12 +573,9 @@ def init_db() -> None:
     try:
         users_collection.delete_many({"username": {"$in": ["admin", "customer"]}, "password": "password"})
 
-        full_catalog = build_332_products()
-        first_expected_id = full_catalog[0]["_id"]
-
-        # หากยังไม่มีสินค้า หรือรหัส _id ยังไม่ใช่แบบ Deterministic ให้รีเซ็ตเป็นชุดรหัสคงที่ทั้งบน Atlas และ Fallback
-        if products_collection.count_documents({}) < 330 or not products_collection.find_one({"_id": first_expected_id}):
-            products_collection.delete_many({})
+        # เติมสินค้าเริ่มต้นเฉพาะเมื่อคอลเลกชันยังว่างเปล่า เพื่อไม่ให้ทับข้อมูลที่ Admin เพิ่ม/แก้ไข/ลบจริง
+        if products_collection.count_documents({}) == 0:
+            full_catalog = build_332_products()
             products_collection.insert_many(full_catalog)
             print(f"[MongoDB] Seeded {len(full_catalog)} products with deterministic ObjectIds.")
         else:

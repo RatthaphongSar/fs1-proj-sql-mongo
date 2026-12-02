@@ -16,7 +16,13 @@ def create_new_order(order: OrderCreate):
 
 
 @router.get("/api/orders", response_model=list[OrderResponse])
-def list_orders(username: str | None = None):
+def list_orders(
+    username: str | None = None,
+    x_user_role: str | None = Header(default=None)
+):
+    # หากไม่ได้ระบุ username (ขอดูคำสั่งซื้อทั้งหมดในร้าน) ต้องเป็นผู้ดูแลระบบ (Admin) เท่านั้น
+    if not (username and username.strip()):
+        verify_admin(x_user_role)
     return order_service.get_orders(username=username)
 
 
@@ -24,7 +30,7 @@ def list_orders(username: str | None = None):
 def change_order_status(
     order_id: str,
     payload: OrderStatusUpdateRequest,
-    x_user_role: str | None = Header(default="admin")
+    x_user_role: str | None = Header(default=None)
 ):
     verify_admin(x_user_role)
     return order_service.update_order_status(order_id, payload.status)
@@ -33,7 +39,7 @@ def change_order_status(
 @router.delete("/api/orders/{order_id}")
 def remove_order(
     order_id: str,
-    x_user_role: str | None = Header(default="admin")
+    x_user_role: str | None = Header(default=None)
 ):
     verify_admin(x_user_role)
     return order_service.delete_order(order_id)

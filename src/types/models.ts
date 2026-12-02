@@ -78,6 +78,7 @@ export interface UserSession {
     phone?: string;
     role: "customer" | "admin";
     created_at?: string;
+    cart?: CartItem[];
 }
 
 export interface SendOtpResponse {

@@ -50,7 +50,7 @@ def post_review(item_id: str, review: ReviewCreate):
 @router.post("/api/items", response_model=ProductResponse)
 def post_item(
     item: ProductCreate,
-    x_user_role: str | None = Header(default="admin")
+    x_user_role: str | None = Header(default=None)
 ):
     verify_admin(x_user_role)
     return product_service.create_product(item)
@@ -60,7 +60,7 @@ def post_item(
 def put_item(
     item_id: str,
     item: ProductCreate,
-    x_user_role: str | None = Header(default="admin")
+    x_user_role: str | None = Header(default=None)
 ):
     verify_admin(x_user_role)
     return product_service.update_product(item_id, item)
@@ -70,7 +70,7 @@ def put_item(
 def patch_item(
     item_id: str,
     item: ProductUpdate,
-    x_user_role: str | None = Header(default="admin")
+    x_user_role: str | None = Header(default=None)
 ):
     verify_admin(x_user_role)
     return product_service.patch_product(item_id, item)
@@ -79,7 +79,7 @@ def patch_item(
 @router.delete("/api/items/{item_id}")
 def delete_item(
     item_id: str,
-    x_user_role: str | None = Header(default="admin")
+    x_user_role: str | None = Header(default=None)
 ):
     verify_admin(x_user_role)
     return product_service.delete_product(item_id)

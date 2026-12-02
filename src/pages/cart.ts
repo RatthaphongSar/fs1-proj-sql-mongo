@@ -1,8 +1,9 @@
-import { fetchOrdersApi } from "../api/api.js";
+import { fetchOrdersApi, fetchProducts } from "../api/api.js";
 import {
     formatCurrency,
     getCart,
     getCurrentUser,
+    refreshCartFromServer,
     renderNavbarState,
     saveCart,
     showToast
@@ -10,9 +11,57 @@ import {
 
 const PENDING_CHECKOUT_KEY = "all_mall_pending_checkout";
 
+async function syncCartWithLiveCatalog(): Promise<void> {
+    const cart = getCart();
+    if (cart.length === 0) return;
+
+    try {
+        const products = await fetchProducts();
+        const productMap = new Map(products.map((p) => [p.product_id, p]));
+        let changed = false;
+        const updatedCart = [];
+
+        for (const item of cart) {
+            const liveProd = productMap.get(item.product_id);
+            if (!liveProd || liveProd.stock <= 0) {
+                changed = true;
+                continue;
+            }
+            const safeQty = Math.min(item.quantity, liveProd.stock);
+            if (
+                safeQty !== item.quantity ||
+                liveProd.price !== item.price ||
+                liveProd.stock !== item.stock ||
+                liveProd.name !== item.name
+            ) {
+                changed = true;
+            }
+            updatedCart.push({
+                ...item,
+                name: liveProd.name,
+                price: liveProd.price,
+                stock: liveProd.stock,
+                image_url: liveProd.image_url,
+                category: liveProd.category,
+                quantity: safeQty
+            });
+        }
+
+        if (changed) {
+            saveCart(updatedCart);
+        }
+    } catch {
+        // หากดึงแค็ตตาล็อกไม่สำเร็จชั่วคราว ให้ใช้ข้อมูลในตะกร้าเดิมได้ปกติ
+    }
+}
+
 async function initCartPage(): Promise<void> {
     renderNavbarState();
     prefillUserShipping();
+    renderCartItems();
+
+    await refreshCartFromServer();
+    await syncCartWithLiveCatalog();
     renderCartItems();
     await renderOrderHistory();
 
@@ -155,9 +204,19 @@ async function renderOrderHistory(): Promise<void> {
     if (!historyEl) return;
 
     const user = getCurrentUser();
+    if (!user || !user.username) {
+        historyEl.innerHTML = `
+            <div style="text-align:center; padding:1.25rem 0; color:#71717a; font-size:0.88rem;">
+                <p style="margin-bottom:0.65rem;">กรุณาเข้าสู่ระบบเพื่อดูประวัติรายการคำสั่งซื้อและติดตามสถานะการจัดส่งของคุณ</p>
+                <a href="/pages/login.html" class="btn btn-outline-orange btn-sm">เข้าสู่ระบบ / สมัครสมาชิก</a>
+            </div>
+        `;
+        return;
+    }
+
     let orders;
     try {
-        orders = await fetchOrdersApi(user ? user.username : undefined);
+        orders = await fetchOrdersApi(user.username);
     } catch (err) {
         const message = err instanceof Error ? err.message : "ไม่สามารถดึงประวัติคำสั่งซื้อได้";
         historyEl.innerHTML = `<p style="color:#dc2626; font-size:0.88rem;">${message}</p>`;

@@ -32,6 +32,20 @@ class RegisterWithOtpRequest(BaseModel):
     role: str = Field(default="customer", description="บทบาทผู้ใช้ (customer หรือ admin)")
 
 
+class UserCartItem(BaseModel):
+    product_id: str
+    name: str
+    price: float = Field(..., ge=0)
+    quantity: int = Field(..., ge=1)
+    stock: int = Field(default=0, ge=0)
+    image_url: str = ""
+    category: str = ""
+
+
+class UserCartUpdateRequest(BaseModel):
+    items: list[UserCartItem] = Field(default_factory=list)
+
+
 class UserRoleUpdateRequest(BaseModel):
     role: str = Field(..., description="บทบาทใหม่: customer หรือ admin")
 
@@ -44,3 +58,4 @@ class UserResponse(BaseModel):
     phone: str = ""
     role: str = Field(..., description="บทบาท: customer หรือ admin")
     created_at: str = ""
+    cart: list[UserCartItem] = Field(default_factory=list, description="ตะกร้าสินค้าเฉพาะของบัญชีผู้ใช้นี้")

@@ -371,13 +371,15 @@ function renderAdminUsers(users) {
                 </td>
                 <td style="color:#71717a; font-size:0.8rem;">${u.created_at || "-"}</td>
                 <td>
-                    <div style="display:flex; gap:0.4rem;">
-                        <button type="button" class="btn btn-outline-orange btn-sm" data-toggle-role="${u.user_id}" data-cur-role="${u.role}">
-                            เปลี่ยนเป็น ${u.role === "admin" ? "Customer" : "Admin"}
-                        </button>
+                    <div style="display:flex; gap:0.4rem; align-items:center;">
                         ${currentUser?.user_id !== u.user_id
-        ? `<button type="button" class="btn btn-danger btn-sm" data-del-user="${u.user_id}">ลบ</button>`
-        : ""}
+        ? `
+                                <button type="button" class="btn btn-outline-orange btn-sm" data-toggle-role="${u.user_id}" data-cur-role="${u.role}">
+                                    เปลี่ยนเป็น ${u.role === "admin" ? "Customer" : "Admin"}
+                                </button>
+                                <button type="button" class="btn btn-danger btn-sm" data-del-user="${u.user_id}">ลบ</button>
+                                `
+        : `<span style="font-size:0.78rem; color:#71717a; font-weight:600;">บัญชีที่ใช้งานอยู่</span>`}
                     </div>
                 </td>
             </tr>

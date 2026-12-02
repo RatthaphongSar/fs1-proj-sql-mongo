@@ -227,6 +227,7 @@ async function submitFinalPayment(pending: PendingCheckout, totalAmount: number)
     }
 
     try {
+        const activeUser = getCurrentUser();
         const orderRes = await createOrderApi({
             customer_name: pending.customer_name,
             phone: pending.phone,
@@ -234,7 +235,7 @@ async function submitFinalPayment(pending: PendingCheckout, totalAmount: number)
             payment_method: finalChannelLabel,
             payment_reference: transactionRef,
             note: pending.note,
-            username: pending.username,
+            username: activeUser ? activeUser.username : "guest",
             items: cart.map((c) => ({
                 product_id: c.product_id,
                 name: c.name,

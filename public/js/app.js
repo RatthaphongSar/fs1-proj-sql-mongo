@@ -1,5 +1,51 @@
 const USER_STORAGE_KEY = "all_online_shop_user";
-const CART_STORAGE_KEY = "all_online_shop_cart";
+const LEGACY_CART_KEY = "all_online_shop_cart";
+const GUEST_CART_KEY = "all_online_shop_cart_guest";
+const PENDING_CHECKOUT_KEY = "all_mall_pending_checkout";
+// ล้างคีย์ตะกร้ารวมแบบเก่าทิ้งอัตโนมัติ เพื่อป้องกันข้อมูลตะกร้าข้ามบัญชี
+try {
+    localStorage.removeItem(LEGACY_CART_KEY);
+}
+catch {
+    // ignore storage errors
+}
+function getUserCartStorageKey(username) {
+    const clean = username ? username.trim().toLowerCase() : "";
+    return clean ? `all_online_shop_cart_user_${clean}` : GUEST_CART_KEY;
+}
+function syncCartToMongo(username, items) {
+    const clean = username.trim();
+    if (!clean)
+        return;
+    fetch(`/api/users/${encodeURIComponent(clean)}/cart`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items })
+    }).catch(() => {
+        // background sync best-effort
+    });
+}
+export async function refreshCartFromServer() {
+    const user = getCurrentUser();
+    if (!user || !user.username)
+        return getCart();
+    try {
+        const res = await fetch(`/api/users/${encodeURIComponent(user.username)}/cart`);
+        if (res.ok) {
+            const remoteItems = (await res.json());
+            if (Array.isArray(remoteItems)) {
+                const key = getUserCartStorageKey(user.username);
+                localStorage.setItem(key, JSON.stringify(remoteItems));
+                renderNavbarState();
+                return remoteItems;
+            }
+        }
+    }
+    catch {
+        // fallback to local user cart
+    }
+    return getCart();
+}
 export function getCurrentUser() {
     const raw = localStorage.getItem(USER_STORAGE_KEY);
     if (!raw)
@@ -12,27 +58,60 @@ export function getCurrentUser() {
     }
 }
 export function setCurrentUser(user) {
+    // ล้างข้อมูลที่อยู่รอชำระเงินชั่วคราวทุกครั้งที่สลับบัญชีหรือออกจากระบบ
+    try {
+        sessionStorage.removeItem(PENDING_CHECKOUT_KEY);
+        localStorage.removeItem(LEGACY_CART_KEY);
+    }
+    catch {
+        // ignore
+    }
     if (!user) {
         localStorage.removeItem(USER_STORAGE_KEY);
+        localStorage.removeItem(GUEST_CART_KEY);
     }
     else {
-        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+        const userCartKey = getUserCartStorageKey(user.username);
+        // หากเซิร์ฟเวอร์ส่งตะกร้าของบัญชีนี้มาด้วย (สมัครใหม่จะได้ [] ว่างเสมอ) ให้ซิงค์ลงคีย์ของบัญชีนี้ทันที
+        if (Array.isArray(user.cart)) {
+            localStorage.setItem(userCartKey, JSON.stringify(user.cart));
+        }
+        const sessionCopy = {
+            user_id: user.user_id,
+            username: user.username,
+            email: user.email,
+            display_name: user.display_name,
+            phone: user.phone,
+            role: user.role,
+            created_at: user.created_at
+        };
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(sessionCopy));
+        // ล้างตะกร้า Guest เพื่อไม่ให้ปะปนเวลาออกจากระบบครั้งถัดไป
+        localStorage.removeItem(GUEST_CART_KEY);
     }
     renderNavbarState();
 }
 export function getCart() {
-    const raw = localStorage.getItem(CART_STORAGE_KEY);
+    const user = getCurrentUser();
+    const key = getUserCartStorageKey(user?.username);
+    const raw = localStorage.getItem(key);
     if (!raw)
         return [];
     try {
-        return JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
     }
     catch {
         return [];
     }
 }
 export function saveCart(items) {
-    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items));
+    const user = getCurrentUser();
+    const key = getUserCartStorageKey(user?.username);
+    localStorage.setItem(key, JSON.stringify(items));
+    if (user && user.username) {
+        syncCartToMongo(user.username, items);
+    }
     renderNavbarState();
 }
 export function addToCart(product, qty = 1) {
@@ -123,8 +202,12 @@ export function renderNavbarState() {
                 logoutBtn.addEventListener("click", () => {
                     setCurrentUser(null);
                     showToast("ออกจากระบบเรียบร้อยแล้ว");
-                    if (window.location.pathname.includes("admin.html")) {
+                    const p = window.location.pathname;
+                    if (p.includes("admin.html") || p.includes("payment.html")) {
                         window.location.href = "/pages/login.html";
+                    }
+                    else if (p.includes("cart.html")) {
+                        setTimeout(() => window.location.reload(), 250);
                     }
                 });
             }

@@ -7,8 +7,24 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from bson import ObjectId
 from fastapi import HTTPException
+import config.database as db_config
 from config.database import ensure_atlas_connected, users_collection, otp_collection
-from models.user_model import LoginRequest, RegisterWithOtpRequest, SendOtpRequest, VerifyOtpRequest
+from models.user_model import (
+    LoginRequest,
+    RegisterWithOtpRequest,
+    SendOtpRequest,
+    UserCartItem,
+    VerifyOtpRequest,
+)
+
+
+def require_persistent_auth() -> None:
+    ensure_atlas_connected()
+    if db_config.USING_MONGOMOCK:
+        raise HTTPException(
+            status_code=503,
+            detail="ระบบฐานข้อมูลยังไม่พร้อมใช้งานชั่วคราว กรุณาลองใหม่อีกครั้ง"
+        )
 
 
 def hash_password(raw_password: str) -> str:
@@ -16,6 +32,8 @@ def hash_password(raw_password: str) -> str:
 
 
 def serialize_user(doc: dict) -> dict:
+    raw_cart = doc.get("cart")
+    cart_list = raw_cart if isinstance(raw_cart, list) else []
     return {
         "user_id": str(doc["_id"]),
         "username": doc.get("username", ""),
@@ -24,14 +42,21 @@ def serialize_user(doc: dict) -> dict:
         "phone": doc.get("phone", ""),
         "role": doc.get("role", "customer"),
         "created_at": doc.get("created_at", ""),
+        "cart": cart_list,
     }
 
 
 def send_otp_email(req: SendOtpRequest) -> dict:
-    ensure_atlas_connected()
+    require_persistent_auth()
     email = req.email.strip().lower()
-    if "@" not in email:
+    if "@" not in email or "." not in email.split("@")[-1]:
         raise HTTPException(status_code=400, detail="รูปแบบอีเมลไม่ถูกต้อง กรุณาระบุอีเมลที่ใช้งานได้จริง")
+
+    if users_collection.find_one({"email": email}):
+        raise HTTPException(
+            status_code=400,
+            detail="อีเมลนี้มีบัญชีผู้ใช้งานในระบบแล้ว กรุณาเข้าสู่ระบบ หรือใช้อีเมลอื่นในการสมัครสมาชิก"
+        )
 
     otp_code = f"{random.randint(100000, 999999)}"
     expires_at = (datetime.now() + timedelta(minutes=10)).isoformat()
@@ -98,7 +123,7 @@ def send_otp_email(req: SendOtpRequest) -> dict:
 
 
 def verify_otp_code(req: VerifyOtpRequest) -> dict:
-    ensure_atlas_connected()
+    require_persistent_auth()
     email = req.email.strip().lower()
     code = req.otp_code.strip()
 
@@ -120,7 +145,9 @@ def verify_otp_code(req: VerifyOtpRequest) -> dict:
 
 
 def register_with_otp(data: RegisterWithOtpRequest) -> dict:
-    ensure_atlas_connected()
+    import re
+
+    require_persistent_auth()
     email = data.email.strip().lower()
     username = data.username.strip()
 
@@ -138,10 +165,17 @@ def register_with_otp(data: RegisterWithOtpRequest) -> dict:
     except ValueError:
         pass
 
-    # ตรวจสอบว่ามีอีเมลนี้ในระบบแล้วหรือยัง (หากมีแล้ว จะเป็นการอัปเดตข้อมูลบัญชีและตั้งรหัสผ่านใหม่ด้วย OTP)
     existing_by_email = users_collection.find_one({"email": email})
-    existing_by_username = users_collection.find_one({"username": username})
-    if existing_by_username and (not existing_by_email or existing_by_username["_id"] != existing_by_email["_id"]):
+    if existing_by_email:
+        raise HTTPException(
+            status_code=400,
+            detail="อีเมลนี้มีบัญชีผู้ใช้งานในระบบแล้ว กรุณาเข้าสู่ระบบ หรือใช้อีเมลอื่นในการสมัคร"
+        )
+
+    existing_by_username = users_collection.find_one(
+        {"username": {"$regex": f"^{re.escape(username)}$", "$options": "i"}}
+    )
+    if existing_by_username:
         raise HTTPException(status_code=400, detail="ชื่อผู้ใช้งาน (Username) นี้มีผู้ใช้อื่นใช้งานแล้ว กรุณาเปลี่ยนชื่อใหม่")
 
     # กำหนดสิทธิ์ตามที่ผู้ใช้เลือกจริง (ไม่ override เป็น admin อัตโนมัติ)
@@ -154,15 +188,12 @@ def register_with_otp(data: RegisterWithOtpRequest) -> dict:
         "display_name": data.display_name.strip(),
         "phone": data.phone.strip(),
         "role": role,
+        "cart": [],
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
 
-    if existing_by_email:
-        users_collection.update_one({"_id": existing_by_email["_id"]}, {"$set": user_fields})
-        user_id = existing_by_email["_id"]
-    else:
-        result = users_collection.insert_one(user_fields)
-        user_id = result.inserted_id
+    result = users_collection.insert_one(user_fields)
+    user_id = result.inserted_id
 
     otp_collection.delete_one({"email": email})
     created = users_collection.find_one({"_id": user_id})
@@ -170,12 +201,14 @@ def register_with_otp(data: RegisterWithOtpRequest) -> dict:
 
 
 def authenticate_user(credentials: LoginRequest) -> dict:
-    ensure_atlas_connected()
+    import re
+
+    require_persistent_auth()
     ident = credentials.identifier.strip()
     user_doc = users_collection.find_one({
         "$or": [
             {"email": ident.lower()},
-            {"username": ident}
+            {"username": {"$regex": f"^{re.escape(ident)}$", "$options": "i"}}
         ]
     })
 
@@ -195,12 +228,39 @@ def authenticate_user(credentials: LoginRequest) -> dict:
     return serialize_user(user_doc)
 
 
+def get_user_cart(username: str) -> list[dict]:
+    require_persistent_auth()
+    clean_user = username.strip()
+    if not clean_user:
+        return []
+    doc = users_collection.find_one({"username": clean_user})
+    if not doc:
+        return []
+    raw_cart = doc.get("cart")
+    return raw_cart if isinstance(raw_cart, list) else []
+
+
+def save_user_cart(username: str, items: list[UserCartItem]) -> list[dict]:
+    require_persistent_auth()
+    clean_user = username.strip()
+    if not clean_user:
+        return []
+    serialized = [item.model_dump() for item in items]
+    users_collection.update_one(
+        {"username": clean_user},
+        {"$set": {"cart": serialized}}
+    )
+    return serialized
+
+
 def list_all_users() -> list[dict]:
+    require_persistent_auth()
     cursor = users_collection.find({})
     return [serialize_user(u) for u in cursor]
 
 
 def update_user_role(user_id: str, new_role: str) -> dict:
+    require_persistent_auth()
     if not ObjectId.is_valid(user_id):
         raise HTTPException(status_code=400, detail="รหัสผู้ใช้ไม่ถูกต้อง")
 
@@ -217,6 +277,7 @@ def update_user_role(user_id: str, new_role: str) -> dict:
 
 
 def delete_user_account(user_id: str) -> dict:
+    require_persistent_auth()
     if not ObjectId.is_valid(user_id):
         raise HTTPException(status_code=400, detail="รหัสผู้ใช้ไม่ถูกต้อง")
 

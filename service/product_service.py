@@ -2,7 +2,7 @@ import re
 from datetime import datetime
 from bson import ObjectId
 from fastapi import HTTPException
-from config.database import products_collection, save_mock_backup
+from config.database import ensure_atlas_connected, products_collection, save_mock_backup
 from models.product_model import ProductCreate, ProductUpdate, ReviewCreate
 
 SHOP_BY_CATEGORY = {
@@ -188,6 +188,7 @@ def add_product_review(product_id: str, review_data: ReviewCreate) -> dict:
 
 
 def create_product(data: ProductCreate) -> dict:
+    ensure_atlas_connected()
     doc = data.model_dump()
     result = products_collection.insert_one(doc)
     save_mock_backup()
@@ -197,17 +198,27 @@ def create_product(data: ProductCreate) -> dict:
 
 
 def update_product(product_id: str, data: ProductCreate) -> dict:
+    ensure_atlas_connected()
     if not ObjectId.is_valid(product_id):
         raise HTTPException(status_code=400, detail="รูปแบบรหัสสินค้าไม่ถูกต้อง")
 
-    update_data = data.model_dump()
-    result = products_collection.update_one(
+    existing = products_collection.find_one({"_id": ObjectId(product_id)})
+    if not existing:
+        raise HTTPException(status_code=404, detail="ไม่พบสินค้าที่ต้องการแก้ไข")
+
+    # อัปเดตเฉพาะข้อมูลสินค้าหลัก โดยคงยอดขาย (sold) คะแนน (rating) และรีวิวเดิมไว้ไม่ให้ถูกรีเซ็ต
+    update_data = {
+        "name": data.name.strip(),
+        "price": float(data.price),
+        "stock": int(data.stock),
+        "category": data.category.strip(),
+        "image_url": data.image_url.strip(),
+        "description": data.description.strip(),
+    }
+    products_collection.update_one(
         {"_id": ObjectId(product_id)},
         {"$set": update_data}
     )
-
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="ไม่พบสินค้าที่ต้องการแก้ไข")
 
     save_mock_backup()
     updated = products_collection.find_one({"_id": ObjectId(product_id)})
@@ -215,6 +226,7 @@ def update_product(product_id: str, data: ProductCreate) -> dict:
 
 
 def patch_product(product_id: str, data: ProductUpdate) -> dict:
+    ensure_atlas_connected()
     if not ObjectId.is_valid(product_id):
         raise HTTPException(status_code=400, detail="รูปแบบรหัสสินค้าไม่ถูกต้อง")
 
@@ -236,6 +248,7 @@ def patch_product(product_id: str, data: ProductUpdate) -> dict:
 
 
 def delete_product(product_id: str) -> dict:
+    ensure_atlas_connected()
     if not ObjectId.is_valid(product_id):
         raise HTTPException(status_code=400, detail="รูปแบบรหัสสินค้าไม่ถูกต้อง")
 
