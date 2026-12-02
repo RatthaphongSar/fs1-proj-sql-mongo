@@ -7,7 +7,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from bson import ObjectId
 from fastapi import HTTPException
-from config.database import users_collection, otp_collection
+from config.database import ensure_atlas_connected, users_collection, otp_collection
 from models.user_model import LoginRequest, RegisterWithOtpRequest, SendOtpRequest, VerifyOtpRequest
 
 
@@ -28,6 +28,7 @@ def serialize_user(doc: dict) -> dict:
 
 
 def send_otp_email(req: SendOtpRequest) -> dict:
+    ensure_atlas_connected()
     email = req.email.strip().lower()
     if "@" not in email:
         raise HTTPException(status_code=400, detail="รูปแบบอีเมลไม่ถูกต้อง กรุณาระบุอีเมลที่ใช้งานได้จริง")
@@ -97,6 +98,7 @@ def send_otp_email(req: SendOtpRequest) -> dict:
 
 
 def verify_otp_code(req: VerifyOtpRequest) -> dict:
+    ensure_atlas_connected()
     email = req.email.strip().lower()
     code = req.otp_code.strip()
 
@@ -118,6 +120,7 @@ def verify_otp_code(req: VerifyOtpRequest) -> dict:
 
 
 def register_with_otp(data: RegisterWithOtpRequest) -> dict:
+    ensure_atlas_connected()
     email = data.email.strip().lower()
     username = data.username.strip()
 
@@ -167,6 +170,7 @@ def register_with_otp(data: RegisterWithOtpRequest) -> dict:
 
 
 def authenticate_user(credentials: LoginRequest) -> dict:
+    ensure_atlas_connected()
     ident = credentials.identifier.strip()
     user_doc = users_collection.find_one({
         "$or": [

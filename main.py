@@ -5,7 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from config.database import USING_MONGOMOCK, DATABASE_NAME, DB_CONNECTION_ERROR, MONGODB_URI, init_db
+import config.database as db_config
+from config.database import ensure_atlas_connected, init_db
 from router.product_router import router as product_router
 from router.order_router import router as order_router
 from router.auth_router import router as auth_router
@@ -47,18 +48,18 @@ app.mount("/pages", StaticFiles(directory=str(BASE_DIR / "pages")), name="pages"
 @app.get("/api/db-status")
 def get_db_status():
     """ตรวจสอบสถานะการเชื่อมต่อ MongoDB Atlas แบบ Real-time"""
+    ensure_atlas_connected()
     masked_uri = None
-    if MONGODB_URI:
-        # mask password in mongodb+srv://user:pass@cluster
+    if db_config.MONGODB_URI:
         import re
-        masked_uri = re.sub(r":([^@]+)@", ":****@", MONGODB_URI)
+        masked_uri = re.sub(r":([^@]+)@", ":****@", db_config.MONGODB_URI)
     return {
-        "status": "connected" if not USING_MONGOMOCK else "in-memory-mock",
-        "using_mongomock": USING_MONGOMOCK,
-        "has_mongodb_uri": bool(MONGODB_URI),
+        "status": "connected" if not db_config.USING_MONGOMOCK else "in-memory-mock",
+        "using_mongomock": db_config.USING_MONGOMOCK,
+        "has_mongodb_uri": bool(db_config.MONGODB_URI),
         "configured_uri": masked_uri,
-        "database_name": DATABASE_NAME,
-        "connection_error": DB_CONNECTION_ERROR,
+        "database_name": db_config.DATABASE_NAME,
+        "connection_error": db_config.DB_CONNECTION_ERROR,
     }
 
 

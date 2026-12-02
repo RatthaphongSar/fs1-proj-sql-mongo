@@ -1,12 +1,14 @@
 from datetime import datetime
 from bson import ObjectId
 from fastapi import HTTPException
-from config.database import USING_MONGOMOCK, orders_collection, products_collection
+import config.database as db_config
+from config.database import ensure_atlas_connected, orders_collection, products_collection
 from models.order_model import OrderCreate
 
 
 def require_persistent_database() -> None:
-    if USING_MONGOMOCK:
+    ensure_atlas_connected()
+    if db_config.USING_MONGOMOCK:
         raise HTTPException(
             status_code=503,
             detail="ระบบฐานข้อมูลยังไม่พร้อม จึงไม่สามารถจัดการคำสั่งซื้อได้ กรุณาลองใหม่ภายหลัง"

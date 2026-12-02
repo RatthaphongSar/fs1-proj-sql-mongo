@@ -9,7 +9,8 @@ load_dotenv()
 
 MONGODB_URI = os.getenv("MONGODB_URI")
 DATABASE_NAME = os.getenv("DATABASE_NAME") or "all_online_shop"
-USING_MONGOMOCK = os.getenv("USE_MONGOMOCK", "").strip().lower() in {"1", "true", "yes"}
+FORCE_MONGOMOCK = os.getenv("USE_MONGOMOCK", "").strip().lower() in {"1", "true", "yes"}
+USING_MONGOMOCK = FORCE_MONGOMOCK
 
 try:
     import certifi
@@ -18,8 +19,42 @@ except Exception:
     ca_file = None
 
 DB_CONNECTION_ERROR = None
+client = None
+db = None
 
-if not USING_MONGOMOCK and MONGODB_URI:
+
+class _CollectionProxy:
+    """Proxy ที่ชี้ไปยัง Collection ล่าสุดของ db เสมอ รองรับ Auto-Reconnect บน Serverless"""
+
+    def __init__(self, name: str):
+        self._name = name
+
+    def __getattr__(self, item: str):
+        return getattr(db[self._name], item)
+
+
+def ensure_atlas_connected() -> bool:
+    """เชื่อมต่อ MongoDB Atlas (และลองเชื่อมใหม่อัตโนมัติหากก่อนหน้านี้อยู่ในโหมด Fallback)"""
+    global USING_MONGOMOCK, DB_CONNECTION_ERROR, client, db
+
+    if FORCE_MONGOMOCK:
+        if db is None:
+            client = mongomock.MongoClient()
+            db = client[DATABASE_NAME]
+        USING_MONGOMOCK = True
+        return False
+
+    if db is not None and not USING_MONGOMOCK:
+        return True
+
+    if not MONGODB_URI:
+        USING_MONGOMOCK = True
+        DB_CONNECTION_ERROR = "MONGODB_URI is not set in environment variables."
+        if db is None:
+            client = mongomock.MongoClient()
+            db = client[DATABASE_NAME]
+        return False
+
     try:
         client_kwargs = {
             "serverSelectionTimeoutMS": 8000,
@@ -31,28 +66,30 @@ if not USING_MONGOMOCK and MONGODB_URI:
         }
         if ca_file:
             client_kwargs["tlsCAFile"] = ca_file
-        client = MongoClient(MONGODB_URI, **client_kwargs)
-        client.admin.command("ping")
+        new_client = MongoClient(MONGODB_URI, **client_kwargs)
+        new_client.admin.command("ping")
+        client = new_client
         db = client[DATABASE_NAME]
+        USING_MONGOMOCK = False
+        DB_CONNECTION_ERROR = None
         print(f"[MongoDB] Connected successfully to Atlas cluster ({DATABASE_NAME}).")
+        return True
     except Exception as exc:
         USING_MONGOMOCK = True
         DB_CONNECTION_ERROR = f"{type(exc).__name__}: {exc}"
         print(f"[MongoDB] Connection failed ({DB_CONNECTION_ERROR}); falling back to in-memory mongomock.")
-elif not USING_MONGOMOCK:
-    USING_MONGOMOCK = True
-    DB_CONNECTION_ERROR = "MONGODB_URI is not set in environment variables."
-    print("[MongoDB] MONGODB_URI is not configured; order persistence is unavailable.")
+        if db is None:
+            client = mongomock.MongoClient()
+            db = client[DATABASE_NAME]
+        return False
 
-if USING_MONGOMOCK:
-    print("[MongoDB] Using in-memory data; orders will not be saved.")
-    client = mongomock.MongoClient()
-    db = client[DATABASE_NAME]
 
-products_collection = db["products"]
-orders_collection = db["orders"]
-users_collection = db["users"]
-otp_collection = db["otp_codes"]
+ensure_atlas_connected()
+
+products_collection = _CollectionProxy("products")
+orders_collection = _CollectionProxy("orders")
+users_collection = _CollectionProxy("users")
+otp_collection = _CollectionProxy("otp_codes")
 
 # สินค้าหลัก 32 รายการแรก
 BASE_PRODUCTS = [
